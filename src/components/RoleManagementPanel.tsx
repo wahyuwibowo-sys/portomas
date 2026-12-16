@@ -21,7 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { useHumas } from '../context/HumasContext';
-import { PRIMARY_ADMIN_EMAIL, isGoogleHostedStarterProject } from '../firebase';
+import { PRIMARY_ADMIN_EMAIL, activeFirebaseConfig, isGoogleHostedStarterProject } from '../firebase';
 import { StaffAccount, StaffRole } from '../types/humas';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 
@@ -79,6 +79,7 @@ export const RoleManagementPanel: React.FC = () => {
     role: StaffRole;
     method: 'google' | 'password';
     password?: string;
+    emailPasswordDisabledNotice?: boolean;
   } | null>(null);
   const [copiedShare, setCopiedShare] = useState(false);
 
@@ -274,7 +275,10 @@ export const RoleManagementPanel: React.FC = () => {
         if (res.mode === 'created_auth') {
           setFeedback({
             type: 'ok',
-            text: `Akun ${cleanName} (${cleanEmail}) berhasil dibuat dengan role ${roleLabel} dan langsung siap dipakai login dengan Email & Sandi.`,
+            text:
+              roleInput === 'admin'
+                ? `Akun ${cleanName} (${cleanEmail}) berhasil dibuat sebagai Admin Sekolah! Pengguna dapat langsung masuk dengan Google atau Email & Sandi (setelah klik tautan verifikasi email).`
+                : `Akun ${cleanName} (${cleanEmail}) berhasil dibuat dengan role ${roleLabel} dan langsung aktif untuk login dengan Email & Sandi maupun Google.`,
           });
           setCreatedShareInfo({
             name: cleanName,
@@ -286,7 +290,7 @@ export const RoleManagementPanel: React.FC = () => {
         } else if (res.mode === 'linked_existing') {
           setFeedback({
             type: 'ok',
-            text: `Akun ${cleanName} (${cleanEmail}) sudah terdaftar sebelumnya dan langsung diaktifkan sebagai ${roleLabel}.`,
+            text: `Akun ${cleanName} (${cleanEmail}) berhasil ditautkan dan langsung aktif sebagai ${roleLabel}.`,
           });
           setCreatedShareInfo({
             name: cleanName,
@@ -295,16 +299,28 @@ export const RoleManagementPanel: React.FC = () => {
             method: 'password',
             password: passwordInput.trim(),
           });
-        } else {
+        } else if (res.mode === 'invited_existing') {
           setFeedback({
             type: 'ok',
-            text: `Role ${roleLabel} untuk ${cleanName} (${cleanEmail}) tersimpan! Karena Email/Password belum diaktifkan di Firebase Console, user dapat langsung masuk via tombol "Lanjutkan Google".`,
+            text: `Role ${roleLabel} untuk ${cleanName} (${cleanEmail}) berhasil disimpan sebagai undangan aktif! Pengguna dapat langsung masuk via tombol "Masuk dengan Google" memakai email tersebut.`,
           });
           setCreatedShareInfo({
             name: cleanName,
             email: cleanEmail,
             role: roleInput,
             method: 'google',
+          });
+        } else {
+          setFeedback({
+            type: 'ok',
+            text: `Role ${roleLabel} untuk ${cleanName} (${cleanEmail}) berhasil diaktifkan sebagai Undangan Google! Pengguna dapat langsung login dengan tombol "Masuk dengan Google" memakai email ini.`,
+          });
+          setCreatedShareInfo({
+            name: cleanName,
+            email: cleanEmail,
+            role: roleInput,
+            method: 'google',
+            emailPasswordDisabledNotice: true,
           });
         }
       } else {
@@ -320,6 +336,7 @@ export const RoleManagementPanel: React.FC = () => {
           method: 'google',
         });
       }
+      setDirectoryFilter('all');
       setNameInput('');
       setEmailInput('');
       setPasswordInput('');
@@ -938,25 +955,43 @@ export const RoleManagementPanel: React.FC = () => {
           >
             <p className="font-medium leading-relaxed">{feedback.text}</p>
             {feedback.type === 'ok' && createdShareInfo && (
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-emerald-200/70 dark:border-emerald-800/60">
-                <div className="text-[11px] space-y-0.5">
-                  <p className="font-bold">
-                    Kartu Akses: {createdShareInfo.name} ·{' '}
-                    {createdShareInfo.role === 'admin' ? 'Admin Sekolah' : 'Staf HUMAS'}
-                  </p>
-                  <p className="font-mono">
-                    {createdShareInfo.email}
-                    {createdShareInfo.password ? ` · Sandi: ${createdShareInfo.password}` : ''}
-                  </p>
+              <div className="space-y-3 pt-3 border-t border-emerald-200/70 dark:border-emerald-800/60">
+                {createdShareInfo.emailPasswordDisabledNotice && activeFirebaseConfig.projectId && (
+                  <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 text-[11px] text-amber-900 dark:text-amber-200 leading-relaxed flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <span>
+                      Provider <strong>Email/Password</strong> belum diaktifkan di Firebase Console, sehingga akun disimpan sebagai <strong>Undangan Google</strong> (langsung jalan dengan tombol <em>Masuk dengan Google</em>).
+                    </span>
+                    <a
+                      href={`https://console.firebase.google.com/project/${activeFirebaseConfig.projectId}/authentication/providers`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold shrink-0"
+                    >
+                      <span>Aktifkan Email/Password</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+                )}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="text-[11px] space-y-0.5">
+                    <p className="font-bold">
+                      Kartu Akses: {createdShareInfo.name} ·{' '}
+                      {createdShareInfo.role === 'admin' ? 'Admin Sekolah' : 'Staf HUMAS'}
+                    </p>
+                    <p className="font-mono">
+                      {createdShareInfo.email}
+                      {createdShareInfo.password ? ` · Sandi: ${createdShareInfo.password}` : ''}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyShareInfo(createdShareInfo)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer shrink-0"
+                  >
+                    {copiedShare ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedShare ? 'Info Login Tersalin!' : 'Salin Kartu Info Login'}</span>
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleCopyShareInfo(createdShareInfo)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer shrink-0"
-                >
-                  {copiedShare ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  <span>{copiedShare ? 'Info Login Tersalin!' : 'Salin Kartu Info Login'}</span>
-                </button>
               </div>
             )}
           </div>

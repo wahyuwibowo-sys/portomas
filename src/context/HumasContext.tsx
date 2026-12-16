@@ -38,6 +38,7 @@ import {
   getSecondaryAuth,
   getWorkspaceAccessToken,
   handleFirestoreError,
+  signInWithGoogleBasic,
   signInWithGoogleWorkspace,
 } from '../firebase';
 import {
@@ -1206,8 +1207,7 @@ export const HumasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const loginWithGoogle = async (loginHint?: string): Promise<boolean> => {
-    const { user: fbUser, accessToken } = await signInWithGoogleWorkspace(loginHint);
-    setHasWorkspaceToken(Boolean(accessToken || getWorkspaceAccessToken()));
+    const fbUser = await signInWithGoogleBasic(loginHint);
     setFirebaseUser(fbUser);
     return resolveUserRole(fbUser);
   };
@@ -1948,7 +1948,9 @@ export const HumasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       throw new Error('Hanya Admin Sekolah yang berhak membuat akun staf.');
     }
     const cleanEmail = email.trim().toLowerCase();
-    const cleanName = name.trim().slice(0, 100);
+    const rawName = name.trim().slice(0, 100);
+    const cleanName = rawName.length >= 2 ? rawName : cleanEmail.split('@')[0]?.slice(0, 100) || 'Staf Sekolah';
+    const safeName = cleanName.length >= 2 ? cleanName : 'Staf Sekolah';
     if (cleanEmail === PRIMARY_ADMIN_EMAIL) {
       throw new Error('Akun Admin Utama sudah memiliki akses admin permanen.');
     }
@@ -1958,7 +1960,7 @@ export const HumasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     if (authSource === 'spreadsheet') {
       const res = await upsertSpreadsheetStaffUser(sheetSessionTokenRef.current, {
-        name: cleanName,
+        name: safeName,
         email: cleanEmail,
         role,
         password,
@@ -1977,27 +1979,48 @@ export const HumasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     try {
       const cred = await createUserWithEmailAndPassword(secondaryAuth, cleanEmail, password);
       newUid = cred.user.uid;
-      await updateProfile(cred.user, { displayName: cleanName });
+      await updateProfile(cred.user, { displayName: safeName }).catch(() => {});
       await sendEmailVerification(cred.user).catch(() => {});
-      await signOut(secondaryAuth);
+      await signOut(secondaryAuth).catch(() => {});
     } catch (err) {
       await signOut(secondaryAuth).catch(() => {});
+      const code = (err as { code?: string })?.code || '';
       const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes('auth/operation-not-allowed')) {
-        await inviteStaffByEmail(cleanEmail, cleanName, role);
+      if (
+        code === 'auth/operation-not-allowed' ||
+        code === 'auth/admin-restricted-operation' ||
+        msg.includes('auth/operation-not-allowed') ||
+        msg.includes('auth/admin-restricted-operation')
+      ) {
+        await inviteStaffByEmail(cleanEmail, safeName, role);
         return { uid: '', mode: 'invited_google' };
       }
-      if (msg.includes('auth/email-already-in-use')) {
+      if (code === 'auth/email-already-in-use' || msg.includes('auth/email-already-in-use')) {
         const existingUid =
           fbStaffAccounts.find((s) => s.email.trim().toLowerCase() === cleanEmail)?.uid ||
           fbRoleRequests.find((r) => r.email.trim().toLowerCase() === cleanEmail)?.uid ||
           '';
         if (existingUid) {
-          await assignStaffByUid(existingUid, cleanEmail, cleanName, role, password);
+          await assignStaffByUid(existingUid, cleanEmail, safeName, role, password);
           return { uid: existingUid, mode: 'linked_existing' };
         }
-        await inviteStaffByEmail(cleanEmail, cleanName, role);
+        try {
+          const signedInCred = await signInWithEmailAndPassword(secondaryAuth, cleanEmail, password);
+          const recoveredUid = signedInCred.user.uid;
+          await signOut(secondaryAuth).catch(() => {});
+          await assignStaffByUid(recoveredUid, cleanEmail, safeName, role, password);
+          return { uid: recoveredUid, mode: 'linked_existing' };
+        } catch {
+          await signOut(secondaryAuth).catch(() => {});
+        }
+        await inviteStaffByEmail(cleanEmail, safeName, role);
         return { uid: '', mode: 'invited_existing' };
+      }
+      if (code === 'auth/invalid-email' || msg.includes('auth/invalid-email')) {
+        throw new Error('Format alamat email tidak valid.');
+      }
+      if (code === 'auth/weak-password' || msg.includes('auth/weak-password')) {
+        throw new Error('Kata sandi terlalu lemah. Gunakan minimal 6 karakter.');
       }
       throw new Error(`Gagal membuat akun Firebase Auth: ${msg}`);
     }
@@ -2006,7 +2029,7 @@ export const HumasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const batch = writeBatch(db);
       batch.set(doc(db, 'admins', newUid), {
         email: cleanEmail,
-        name: cleanName,
+        name: safeName,
         role,
         isActive: true,
         assignedBy: auth.currentUser.uid,
@@ -2035,7 +2058,7 @@ export const HumasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         {
           uid: newUid,
           email: cleanEmail,
-          name: cleanName,
+          name: safeName,
           role,
           isActive: true,
           assignedBy: auth.currentUser.uid,
@@ -2050,7 +2073,9 @@ export const HumasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       syncStaffSheetToSpreadsheet(
         buildMergedStaffRows(nextAccounts, nextInvites, nextRequests, { [cleanEmail]: password }),
         authCtx
-      ).then(captureSheetMeta);
+      )
+        .then(captureSheetMeta)
+        .catch(() => {});
 
       return { uid: newUid, mode: 'created_auth' };
     } catch (error) {
@@ -2146,7 +2171,9 @@ export const HumasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
     const cleanUid = uid.trim();
     const cleanEmail = email.trim().toLowerCase();
-    const cleanName = name.trim().slice(0, 100);
+    const rawName = name.trim().slice(0, 100);
+    const cleanName = rawName.length >= 2 ? rawName : cleanEmail.split('@')[0]?.slice(0, 100) || 'Staf Sekolah';
+    const safeName = cleanName.length >= 2 ? cleanName : 'Staf Sekolah';
     if (!cleanUid) {
       throw new Error('UID pengguna tidak ditemukan.');
     }
@@ -2177,7 +2204,7 @@ export const HumasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const batch = writeBatch(db);
       if (existingAccount) {
         batch.update(doc(db, 'admins', cleanUid), {
-          name: cleanName,
+          name: safeName,
           role,
           isActive: true,
           assignedBy: auth.currentUser.uid,
@@ -2186,7 +2213,7 @@ export const HumasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       } else {
         batch.set(doc(db, 'admins', cleanUid), {
           email: resolvedEmail,
-          name: cleanName,
+          name: safeName,
           role,
           isActive: true,
           assignedBy: auth.currentUser.uid,
@@ -2227,7 +2254,7 @@ export const HumasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         {
           uid: cleanUid,
           email: resolvedEmail,
-          name: cleanName,
+          name: safeName,
           role,
           isActive: true,
           assignedBy: auth.currentUser.uid,
@@ -2249,7 +2276,9 @@ export const HumasProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             : undefined
         ),
         authCtx
-      ).then(captureSheetMeta);
+      )
+        .then(captureSheetMeta)
+        .catch(() => {});
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `admins/${cleanUid}`);
     }

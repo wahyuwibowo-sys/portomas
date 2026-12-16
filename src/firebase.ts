@@ -93,6 +93,9 @@ export const WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/drive.file',
 ] as const;
 
+export const basicGoogleProvider = new GoogleAuthProvider();
+basicGoogleProvider.setCustomParameters({ prompt: 'select_account' });
+
 export const googleProvider = new GoogleAuthProvider();
 WORKSPACE_SCOPES.forEach((scope) => googleProvider.addScope(scope));
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -110,6 +113,19 @@ export function getWorkspaceAccessToken(): string | null {
 
 export function clearWorkspaceAccessToken(): void {
   cachedWorkspaceAccessToken = null;
+}
+
+export async function signInWithGoogleBasic(loginHint?: string): Promise<User> {
+  if (loginHint && loginHint.trim()) {
+    basicGoogleProvider.setCustomParameters({
+      prompt: 'select_account',
+      login_hint: loginHint.trim(),
+    });
+  } else {
+    basicGoogleProvider.setCustomParameters({ prompt: 'select_account' });
+  }
+  const result = await signInWithPopup(auth, basicGoogleProvider);
+  return result.user;
 }
 
 export async function signInWithGoogleWorkspace(
@@ -135,9 +151,7 @@ export async function signInWithGoogleWorkspace(
 export function getSecondaryAuth() {
   const existing = getApps().find((a) => a.name === 'AdminProvisioner');
   if (existing) {
-    const secAuth = getAuth(existing);
-    setPersistence(secAuth, inMemoryPersistence).catch(() => {});
-    return secAuth;
+    return getAuth(existing);
   }
   const secondaryApp = initializeApp(activeFirebaseConfig, 'AdminProvisioner');
   try {

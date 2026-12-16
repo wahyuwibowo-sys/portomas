@@ -45,8 +45,11 @@ function mapGoogleAuthError(err: unknown): string {
   if (code === 'auth/popup-closed-by-user' || msg.includes('popup-closed-by-user')) {
     return 'Jendela login Google ditutup sebelum proses masuk selesai.';
   }
+  if (code === 'auth/cancelled-popup-request' || msg.includes('cancelled-popup-request')) {
+    return 'Permintaan popup dibatalkan karena masih ada jendela login yang terbuka. Klik sekali lagi.';
+  }
   if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
-    return 'Domain aplikasi ini belum diizinkan untuk Login Google di Firebase. Gunakan akun Spreadsheet di bawah atau tambahkan domain pada Firebase Console.';
+    return 'Domain aplikasi ini belum terdaftar di Authorized Domains Firebase Auth. Tambahkan domain saat ini pada Firebase Console -> Authentication -> Settings.';
   }
   if (code === 'auth/operation-not-allowed' || msg.includes('operation-not-allowed')) {
     return 'Penyedia Login Google belum aktif pada proyek Firebase ini.';
@@ -55,6 +58,45 @@ function mapGoogleAuthError(err: unknown): string {
     return 'Koneksi internet terganggu saat menghubungi layanan Login Google.';
   }
   return msg || 'Gagal masuk dengan akun Google.';
+}
+
+function mapEmailAuthError(err: unknown, email: string): string {
+  const code = (err as { code?: string })?.code || '';
+  const msg = err instanceof Error ? err.message : String(err);
+  const isPrimary = email.trim().toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase();
+
+  if (code === 'auth/operation-not-allowed' || msg.includes('operation-not-allowed')) {
+    return `Login Email & Sandi belum diaktifkan di Firebase Console. Untuk masuk sebagai Admin Utama (${PRIMARY_ADMIN_EMAIL}), silakan klik tombol "Masuk dengan Google" di atas.`;
+  }
+  if (
+    code === 'auth/invalid-credential' ||
+    code === 'auth/user-not-found' ||
+    code === 'auth/wrong-password' ||
+    msg.includes('invalid-credential') ||
+    msg.includes('user-not-found') ||
+    msg.includes('wrong-password')
+  ) {
+    if (isPrimary) {
+      return `Akun Admin Utama (${PRIMARY_ADMIN_EMAIL}) menggunakan Login Google. Klik tombol "Masuk dengan Google" di atas untuk langsung masuk ke Panel Admin.`;
+    }
+    return 'Email atau kata sandi belum cocok, atau akun staf ini belum terdaftar di Firebase Auth. Coba gunakan "Masuk dengan Google" di atas.';
+  }
+  if (code === 'auth/email-already-in-use' || msg.includes('email-already-in-use')) {
+    return 'Email ini sudah terdaftar. Silakan kembali ke tab Masuk atau klik "Masuk dengan Google".';
+  }
+  if (code === 'auth/weak-password' || msg.includes('weak-password')) {
+    return 'Kata sandi terlalu lemah. Gunakan minimal 6 karakter.';
+  }
+  if (code === 'auth/invalid-email' || msg.includes('invalid-email')) {
+    return 'Format alamat email tidak valid.';
+  }
+  if (code === 'auth/too-many-requests' || msg.includes('too-many-requests')) {
+    return 'Terlalu banyak percobaan login. Tunggu beberapa saat lalu coba kembali.';
+  }
+  if (code === 'auth/network-request-failed' || msg.includes('network-request-failed')) {
+    return 'Koneksi internet terganggu saat menghubungi server autentikasi.';
+  }
+  return msg || 'Email atau kata sandi belum sesuai.';
 }
 
 export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
@@ -269,7 +311,11 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
       } else {
         if (mode === 'login') recordFailedAttempt();
         setErrorMsg(
-          err instanceof Error ? err.message : 'Email atau kata sandi belum sesuai.'
+          gasActive
+            ? err instanceof Error
+              ? err.message
+              : 'Email atau kata sandi belum sesuai.'
+            : mapEmailAuthError(err, cleanEmail)
         );
       }
     } finally {
